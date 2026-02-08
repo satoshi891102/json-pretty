@@ -1,0 +1,305 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>JSON Pretty — Instant JSON Formatter</title>
+<meta name="description" content="Paste messy JSON, get instant formatted, syntax-highlighted, collapsible output. Works offline.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;700&display=swap" rel="stylesheet">
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+:root{
+  --bg:#1e1e1e;--bg2:#252526;--bg3:#2d2d2d;--fg:#d4d4d4;--fg2:#858585;
+  --border:#3e3e3e;--accent:#0078d4;--accent-hover:#1a8adb;
+  --key:#9cdcfe;--string:#ce9178;--number:#b5cea8;--bool:#c586c0;--null:#f44747;
+  --error-bg:#5a1d1d;--error-fg:#f48771;--toolbar-bg:#333333;
+}
+.light{
+  --bg:#ffffff;--bg2:#f3f3f3;--bg3:#e8e8e8;--fg:#1e1e1e;--fg2:#6e6e6e;
+  --border:#d4d4d4;--toolbar-bg:#e8e8e8;
+  --key:#001080;--string:#a31515;--number:#098658;--bool:#af00db;--null:#d32f2f;
+  --error-bg:#fce4e4;--error-fg:#c62828;
+}
+html,body{height:100%;font-family:'JetBrains Mono',monospace;background:var(--bg);color:var(--fg)}
+button{font-family:inherit;cursor:pointer;border:none;padding:6px 14px;border-radius:4px;font-size:13px;background:var(--bg3);color:var(--fg);transition:background .15s}
+button:hover{background:var(--accent);color:#fff}
+select{font-family:inherit;background:var(--bg3);color:var(--fg);border:1px solid var(--border);padding:4px 8px;border-radius:4px;font-size:13px}
+
+/* Layout */
+.app{display:flex;flex-direction:column;height:100vh}
+.toolbar{display:flex;align-items:center;gap:8px;padding:8px 12px;background:var(--toolbar-bg);border-bottom:1px solid var(--border);flex-wrap:wrap}
+.toolbar .logo{font-weight:700;font-size:15px;color:var(--accent);margin-right:8px}
+.toolbar .sep{width:1px;height:20px;background:var(--border)}
+.toolbar .stats{margin-left:auto;font-size:12px;color:var(--fg2)}
+.panels{display:flex;flex:1;overflow:hidden;position:relative}
+.panel{flex:1;display:flex;flex-direction:column;overflow:hidden;min-width:0}
+.panel-header{padding:6px 12px;font-size:12px;color:var(--fg2);background:var(--bg2);border-bottom:1px solid var(--border);display:flex;justify-content:space-between}
+.resizer{width:5px;cursor:col-resize;background:var(--border);flex-shrink:0;transition:background .15s}
+.resizer:hover,.resizer.active{background:var(--accent)}
+.error-bar{padding:8px 12px;background:var(--error-bg);color:var(--error-fg);font-size:13px;display:none}
+.error-bar.show{display:block}
+
+/* Input panel */
+.input-wrap{flex:1;position:relative;overflow:hidden}
+#input{width:100%;height:100%;resize:none;border:none;outline:none;background:var(--bg);color:var(--fg);font-family:'JetBrains Mono',monospace;font-size:14px;padding:12px;padding-left:52px;tab-size:2;line-height:1.6;white-space:pre;overflow:auto}
+.line-numbers{position:absolute;left:0;top:0;bottom:0;width:44px;padding:12px 8px 12px 0;text-align:right;font-size:14px;line-height:1.6;color:var(--fg2);background:var(--bg2);overflow:hidden;pointer-events:none;user-select:none}
+
+/* Output panel */
+.output-wrap{flex:1;overflow:auto;padding:12px;font-size:14px;line-height:1.6}
+.output-wrap .k{color:var(--key)}.output-wrap .s{color:var(--string)}
+.output-wrap .n{color:var(--number)}.output-wrap .b{color:var(--bool)}
+.output-wrap .nl{color:var(--null)}
+.output-wrap .coll{cursor:pointer;user-select:none;position:relative}
+.output-wrap .coll::before{content:'▼';display:inline-block;width:16px;font-size:10px;transition:transform .15s}
+.output-wrap .coll.closed::before{transform:rotate(-90deg)}
+.output-wrap .coll.closed~.coll-body{display:none}
+.output-wrap .coll.closed~.coll-end{display:none}
+.output-wrap .coll.closed::after{content:attr(data-preview);color:var(--fg2);font-size:12px}
+.coll-body,.coll-end{margin:0}
+.indent{display:inline-block}
+
+/* Mobile */
+@media(max-width:768px){
+  .panels{flex-direction:column}
+  .resizer{width:auto;height:5px;cursor:row-resize}
+  .panel{min-height:30vh}
+  .toolbar{gap:4px}
+  .toolbar .stats{margin-left:0;width:100%;text-align:right}
+}
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="toolbar">
+    <span class="logo">{} JSON Pretty</span>
+    <div class="sep"></div>
+    <button id="btnFormat" title="Format JSON (Ctrl+Shift+F)">Format</button>
+    <button id="btnMinify" title="Minify JSON">Minify</button>
+    <button id="btnCopy" title="Copy output">Copy</button>
+    <div class="sep"></div>
+    <select id="indentSel" title="Indentation">
+      <option value="2">2 spaces</option>
+      <option value="4">4 spaces</option>
+      <option value="tab">Tabs</option>
+    </select>
+    <div class="sep"></div>
+    <button id="btnTheme" title="Toggle dark/light mode">☀️</button>
+    <button id="btnShare" title="Share via URL">Share</button>
+    <span class="stats" id="stats"></span>
+  </div>
+  <div class="error-bar" id="errorBar"></div>
+  <div class="panels">
+    <div class="panel" id="panelLeft">
+      <div class="panel-header"><span>Input</span><button id="btnClear" style="padding:2px 8px;font-size:11px">Clear</button></div>
+      <div class="input-wrap">
+        <div class="line-numbers" id="lineNums">1</div>
+        <textarea id="input" spellcheck="false" placeholder="Paste JSON here..."></textarea>
+      </div>
+    </div>
+    <div class="resizer" id="resizer"></div>
+    <div class="panel" id="panelRight">
+      <div class="panel-header"><span>Output</span></div>
+      <div class="output-wrap" id="output"><span style="color:var(--fg2)">Paste JSON on the left to get started</span></div>
+    </div>
+  </div>
+</div>
+<script>
+(function(){
+const $=id=>document.getElementById(id);
+const input=$('input'),output=$('output'),errorBar=$('errorBar'),lineNums=$('lineNums'),stats=$('stats');
+
+// --- State ---
+let indentVal='2';
+
+// --- Helpers ---
+function getIndent(){const v=$('indentSel').value;indentVal=v;return v==='tab'?'\t':' '.repeat(+v)}
+function esc(s){return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')}
+
+// --- Line numbers ---
+function updateLines(){
+  const lines=input.value.split('\n').length;
+  let h='';for(let i=1;i<=lines;i++)h+=i+'\n';
+  lineNums.textContent=h;
+}
+input.addEventListener('scroll',()=>{lineNums.style.transform=`translateY(${-input.scrollTop}px)`});
+
+// --- Stats ---
+function updateStats(s){
+  const chars=s.length,lines=s?s.split('\n').length:0;
+  stats.textContent=`${chars.toLocaleString()} chars · ${lines.toLocaleString()} lines`;
+}
+
+// --- Syntax highlighted tree ---
+function renderValue(val,ind,depth){
+  const sp=ind.repeat(depth);
+  if(val===null)return`<span class="nl">null</span>`;
+  if(typeof val==='boolean')return`<span class="b">${val}</span>`;
+  if(typeof val==='number')return`<span class="n">${val}</span>`;
+  if(typeof val==='string')return`<span class="s">"${esc(val)}"</span>`;
+  if(Array.isArray(val)){
+    if(!val.length)return'[]';
+    const preview=` ${val.length} items `;
+    let h=`<span class="coll" data-preview="[...${preview}]">[</span>\n<span class="coll-body">`;
+    val.forEach((v,i)=>{
+      h+=sp+ind+renderValue(v,ind,depth+1)+(i<val.length-1?',':'')+'\n';
+    });
+    h+=`</span><span class="coll-end">${sp}]</span>`;
+    return h;
+  }
+  if(typeof val==='object'){
+    const keys=Object.keys(val);
+    if(!keys.length)return'{}';
+    const preview=` ${keys.length} keys `;
+    let h=`<span class="coll" data-preview="{...${preview}}">{</span>\n<span class="coll-body">`;
+    keys.forEach((k,i)=>{
+      h+=sp+ind+`<span class="k">"${esc(k)}"</span>: `+renderValue(val[k],ind,depth+1)+(i<keys.length-1?',':'')+'\n';
+    });
+    h+=`</span><span class="coll-end">${sp}}</span>`;
+    return h;
+  }
+  return esc(String(val));
+}
+
+function formatJSON(){
+  const raw=input.value.trim();
+  updateStats(raw);updateLines();
+  if(!raw){output.innerHTML='<span style="color:var(--fg2)">Paste JSON on the left to get started</span>';errorBar.classList.remove('show');return}
+  try{
+    const parsed=JSON.parse(raw);
+    errorBar.classList.remove('show');
+    const ind=getIndent();
+    output.innerHTML='<pre style="margin:0;white-space:pre-wrap;word-break:break-all">'+renderValue(parsed,ind,0)+'</pre>';
+    // Update input with formatted version
+    input.value=JSON.stringify(parsed,null,ind==='	'?'\t':+indentVal);
+    updateLines();updateStats(input.value);
+    updateHash(input.value);
+  }catch(e){
+    const m=e.message;
+    errorBar.textContent='⚠ '+m;
+    errorBar.classList.add('show');
+    output.innerHTML='<span style="color:var(--error-fg)">Invalid JSON</span>';
+  }
+}
+
+function minifyJSON(){
+  const raw=input.value.trim();
+  if(!raw)return;
+  try{
+    const parsed=JSON.parse(raw);
+    errorBar.classList.remove('show');
+    const min=JSON.stringify(parsed);
+    input.value=min;
+    updateLines();updateStats(min);
+    output.innerHTML='<pre style="margin:0;white-space:pre-wrap;word-break:break-all">'+esc(min)+'</pre>';
+    updateHash(min);
+  }catch(e){
+    errorBar.textContent='⚠ '+e.message;errorBar.classList.add('show');
+  }
+}
+
+// --- Collapsible tree ---
+output.addEventListener('click',e=>{
+  if(e.target.classList.contains('coll'))e.target.classList.toggle('closed');
+});
+
+// --- Copy ---
+function copyOutput(){
+  const raw=input.value.trim();
+  if(!raw)return;
+  try{navigator.clipboard.writeText(input.value);const b=$('btnCopy');b.textContent='Copied!';setTimeout(()=>b.textContent='Copy',1500)}catch(e){}
+}
+
+// --- Theme ---
+let dark=true;
+function toggleTheme(){
+  dark=!dark;
+  document.body.classList.toggle('light',!dark);
+  $('btnTheme').textContent=dark?'☀️':'🌙';
+  localStorage.setItem('json-pretty-theme',dark?'dark':'light');
+}
+if(localStorage.getItem('json-pretty-theme')==='light'){toggleTheme()}
+
+// --- URL sharing ---
+function updateHash(s){
+  if(s.length<2000){try{history.replaceState(null,'','#'+encodeURIComponent(s))}catch(e){}}
+  else{try{history.replaceState(null,'',location.pathname)}catch(e){}}
+}
+function loadFromHash(){
+  if(location.hash.length>1){
+    try{input.value=decodeURIComponent(location.hash.slice(1));formatJSON()}catch(e){}
+  }
+}
+
+function shareURL(){
+  const raw=input.value.trim();
+  if(!raw)return;
+  if(raw.length>=2000){alert('JSON too large for URL sharing (max ~2000 chars)');return}
+  updateHash(raw);
+  navigator.clipboard.writeText(location.href);
+  const b=$('btnShare');b.textContent='URL Copied!';setTimeout(()=>b.textContent='Share',1500);
+}
+
+// --- Debounced auto-format ---
+let debounceTimer;
+input.addEventListener('input',()=>{
+  updateLines();updateStats(input.value);
+  clearTimeout(debounceTimer);
+  debounceTimer=setTimeout(()=>{
+    const raw=input.value.trim();
+    if(!raw){output.innerHTML='<span style="color:var(--fg2)">Paste JSON on the left to get started</span>';errorBar.classList.remove('show');return}
+    try{
+      const parsed=JSON.parse(raw);
+      errorBar.classList.remove('show');
+      const ind=getIndent();
+      output.innerHTML='<pre style="margin:0;white-space:pre-wrap;word-break:break-all">'+renderValue(parsed,ind,0)+'</pre>';
+    }catch(e){
+      errorBar.textContent='⚠ '+e.message;errorBar.classList.add('show');
+    }
+  },400);
+});
+
+// --- Paste auto-format ---
+input.addEventListener('paste',()=>{
+  setTimeout(formatJSON,50);
+});
+
+// --- Resizer ---
+const resizer=$('resizer'),panelL=$('panelLeft'),panelR=$('panelRight');
+let dragging=false,startX,startLW;
+resizer.addEventListener('mousedown',e=>{
+  dragging=true;startX=e.clientX;startLW=panelL.offsetWidth;
+  resizer.classList.add('active');document.body.style.cursor='col-resize';document.body.style.userSelect='none';
+});
+document.addEventListener('mousemove',e=>{
+  if(!dragging)return;
+  const dx=e.clientX-startX;
+  const container=panelL.parentElement.offsetWidth-5;
+  const newW=Math.max(200,Math.min(container-200,startLW+dx));
+  panelL.style.flex='none';panelL.style.width=newW+'px';
+  panelR.style.flex='1';
+});
+document.addEventListener('mouseup',()=>{
+  if(dragging){dragging=false;resizer.classList.remove('active');document.body.style.cursor='';document.body.style.userSelect=''}
+});
+
+// --- Keyboard shortcuts ---
+document.addEventListener('keydown',e=>{
+  if((e.ctrlKey||e.metaKey)&&e.shiftKey&&e.key==='f'){e.preventDefault();formatJSON()}
+});
+
+// --- Events ---
+$('btnFormat').onclick=formatJSON;
+$('btnMinify').onclick=minifyJSON;
+$('btnCopy').onclick=copyOutput;
+$('btnTheme').onclick=toggleTheme;
+$('btnShare').onclick=shareURL;
+$('btnClear').onclick=()=>{input.value='';output.innerHTML='<span style="color:var(--fg2)">Paste JSON on the left to get started</span>';errorBar.classList.remove('show');updateLines();updateStats('');history.replaceState(null,'',location.pathname)};
+$('indentSel').onchange=()=>{if(input.value.trim())formatJSON()};
+
+// Init
+updateLines();updateStats('');loadFromHash();
+})();
+</script>
+</body>
+</html>
